@@ -1,0 +1,21 @@
+# Local config: real account emails and organization ids (copy config.example.json)
+config.json
+config.json.bak-*
+
+# Runtime state written by the scripts and the menu bar app
+state.json
+primes.json
+shared-slot.json
+login-refresh.json
+night-watch-state.json
+switch-request.json
+refresh-request.json
+*.tmp
+night-reports/
+
+# Local backups
+backup-*/
+
+# Build output and macOS noise
+menubar-app/.build/
+.DS_Store

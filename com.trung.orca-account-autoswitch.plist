@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>              <string>com.trung.orca-account-autoswitch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Applications/Orca.app/Contents/MacOS/Orca</string>
+    <string>/Users/trungnguyen/Sites/orca-account-autoswitch/orca-account-autoswitch.js</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>ELECTRON_RUN_AS_NODE</key> <string>1</string>
+  </dict>
+  <key>StartInterval</key>      <integer>60</integer>
+  <key>RunAtLoad</key>          <true/>
+  <key>StandardOutPath</key>    <string>/Users/trungnguyen/Library/Logs/orca-account-autoswitch.log</string>
+  <key>StandardErrorPath</key>  <string>/Users/trungnguyen/Library/Logs/orca-account-autoswitch.err</string>
+</dict>
+</plist>

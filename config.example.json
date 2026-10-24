@@ -1,0 +1,34 @@
+{
+  "businessHours": {
+    "days": [1, 2, 3, 4, 5],
+    "end": "17:30",
+    "start": "08:00"
+  },
+  "enabled": true,
+  "maxStaleMinutes": 30,
+  "nightWatch": false,
+  "primeResets": false,
+  "priority": [
+    {
+      "capBusinessHours": 70,
+      "capOffHours": 95,
+      "email": "work@example.com",
+      "enabled": true,
+      "organizationUuid": "00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "capBusinessHours": 95,
+      "capOffHours": 95,
+      "email": "personal@example.com",
+      "enabled": true,
+      "organizationUuid": "00000000-0000-0000-0000-000000000002",
+      "until": "2026-12-31"
+    },
+    {
+      "capBusinessHours": 95,
+      "capOffHours": 95,
+      "email": "spare@example.com",
+      "enabled": false
+    }
+  ]
+}

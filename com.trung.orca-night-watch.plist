@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>              <string>com.trung.orca-night-watch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Applications/Orca.app/Contents/MacOS/Orca</string>
+    <string>/Users/trungnguyen/Sites/orca-account-autoswitch/night-watch.js</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>ELECTRON_RUN_AS_NODE</key> <string>1</string>
+  </dict>
+  <key>StartInterval</key>      <integer>600</integer>
+  <key>RunAtLoad</key>          <true/>
+  <key>StandardOutPath</key>    <string>/Users/trungnguyen/Library/Logs/orca-night-watch.log</string>
+  <key>StandardErrorPath</key>  <string>/Users/trungnguyen/Library/Logs/orca-night-watch.err</string>
+</dict>
+</plist>
