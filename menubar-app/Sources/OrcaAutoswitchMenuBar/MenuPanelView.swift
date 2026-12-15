@@ -9,7 +9,7 @@ enum ProviderTab: String, CaseIterable {
 /// master switch, active account card, rotation list, and collapsible business-hours settings.
 struct MenuPanelView: View {
     let store: AutoswitchStore
-    let testMachine: TestMachineMonitor
+    let testMachine: TestMachineMonitor?
     @State private var selectedTab: ProviderTab = .claude
     @State private var showsSettings = false
     @State private var showsHistory = false
@@ -67,7 +67,9 @@ struct MenuPanelView: View {
                         .font(.callout)
                 }
             }
-            TestMachineSection(monitor: testMachine)
+            if let testMachine {
+                TestMachineSection(monitor: testMachine)
+            }
             Divider()
             footer
         }

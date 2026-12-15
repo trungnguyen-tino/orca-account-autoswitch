@@ -35,6 +35,12 @@ private let sampleJSON = #"""
     #expect(TestMachineFormat.elapsed(since: start, now: start.addingTimeInterval(65 * 60)) == "1g05p")
 }
 
+@Test func sectionShowsOnlyWhenLinuxtestIsAnSSHHost() {
+    #expect(TestMachineMonitor.namesItsOwnHost("host linuxtest\nhostname 192.0.2.10\nuser dev\n"))
+    #expect(!TestMachineMonitor.namesItsOwnHost("host linuxtest\nhostname linuxtest\nuser dev\n"))
+    #expect(!TestMachineMonitor.namesItsOwnHost(""))
+}
+
 @MainActor @Test func goesOfflineWhenSSHFailsAndBackOnlineAfter() async {
     final class Script: @unchecked Sendable { var fail = true }
     let script = Script()

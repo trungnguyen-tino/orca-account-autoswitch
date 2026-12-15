@@ -7,11 +7,17 @@ private let projectDirectory = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent()
     .deletingLastPathComponent().deletingLastPathComponent()
 
-/// Temp folder holding a copy of the real config.json, so tests never touch the live file.
+/// The real config.json, or config.example.json in a fresh clone that has none yet.
+private let sourceConfig: URL = {
+    let real = projectDirectory.appending(path: "config.json")
+    return FileManager.default.fileExists(atPath: real.path) ? real : projectDirectory.appending(path: "config.example.json")
+}()
+
+/// Temp folder holding a copy of `sourceConfig`, so tests never touch the live file.
 private func makeSandbox() throws -> URL {
     let dir = FileManager.default.temporaryDirectory.appending(path: "autoswitch-test-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    try FileManager.default.copyItem(at: projectDirectory.appending(path: "config.json"), to: dir.appending(path: "config.json"))
+    try FileManager.default.copyItem(at: sourceConfig, to: dir.appending(path: "config.json"))
     return dir
 }
 
@@ -38,7 +44,7 @@ private func scriptReason(configAt url: URL, active rule: AccountRule) throws ->
 }
 
 @Test func decodesTheLiveConfigAndRoundTrips() throws {
-    let data = try Data(contentsOf: projectDirectory.appending(path: "config.json"))
+    let data = try Data(contentsOf: sourceConfig)
     let config = try JSONDecoder().decode(AutoswitchConfig.self, from: data)
     #expect(!config.priority.isEmpty)
     let again = try JSONDecoder().decode(AutoswitchConfig.self, from: JSONEncoder().encode(config))

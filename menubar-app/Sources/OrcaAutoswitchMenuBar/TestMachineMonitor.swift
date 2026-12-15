@@ -52,6 +52,26 @@ final class TestMachineMonitor {
         let message: String
     }
 
+    /// True when `linuxtest` is a Host in the SSH config (Includes too). `ssh -G` prints the resolved
+    /// settings without connecting; with no such Host the hostname stays the bare alias.
+    nonisolated static func isSSHHostConfigured() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        process.arguments = ["-G", "linuxtest"]
+        let stdout = Pipe()
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return false }
+        let output = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        return process.terminationStatus == 0 && namesItsOwnHost(output)
+    }
+
+    /// `ssh -G linuxtest` output → whether the config gave the alias a HostName of its own.
+    nonisolated static func namesItsOwnHost(_ resolvedConfig: String) -> Bool {
+        resolvedConfig.split(separator: "\n").contains { $0.hasPrefix("hostname ") && $0 != "hostname linuxtest" }
+    }
+
     /// Runs the status script on `linuxtest` (Host in ~/.ssh/config). Off the main thread; a dead
     /// machine fails within a few seconds (ConnectTimeout + ServerAlive).
     nonisolated static func sshFetch() async throws -> Data {

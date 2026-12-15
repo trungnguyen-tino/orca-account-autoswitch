@@ -3,7 +3,8 @@ import SwiftUI
 @main
 struct OrcaAutoswitchMenuBarApp: App {
     @State private var store = AutoswitchStore()
-    @State private var testMachine = TestMachineMonitor()
+    /// nil on a Mac without a `linuxtest` SSH host: no "Máy test Linux" section, nothing polled.
+    @State private var testMachine = TestMachineMonitor.isSSHHostConfigured() ? TestMachineMonitor() : nil
 
     var body: some Scene {
         MenuBarExtra {

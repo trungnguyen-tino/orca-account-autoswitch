@@ -2,6 +2,22 @@
 
 Tự đổi tài khoản Claude đang active trong Orca theo % usage, giờ hành chính và thứ tự ưu tiên. Launchd chạy mỗi 60 giây (5 phút là quá thưa: có lúc acc tăng 15–17% mỗi 5 phút, vượt trần rồi chạm 100% giữa hai lượt).
 
+## Cài trên máy mới
+Cần: macOS, Orca ≥ 1.4.237 ở `/Applications/Orca.app` (đã thêm các acc Claude), Claude Code ở `~/.local/bin/claude`, Xcode Command Line Tools (build app thanh menu).
+
+```bash
+# app thanh menu đọc đúng thư mục ~/Sites/orca-account-autoswitch
+git clone https://github.com/trungnguyen-tino/orca-account-autoswitch.git ~/Sites/orca-account-autoswitch
+cd ~/Sites/orca-account-autoswitch
+cp config.example.json config.json   # rồi sửa theo acc của mình (mục "Cấu hình")
+node --test                           # test luật chọn acc
+# launch agent: plist ghi đường dẫn máy gốc, sed đổi sang $HOME lúc chép (chế độ ngủ: com.trung.orca-night-watch.plist, cùng cách)
+sed "s#/Users/trungnguyen#$HOME#g" com.trung.orca-account-autoswitch.plist > ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist
+cd menubar-app && ./build-menubar-app.sh
+```
+Mục "Máy test Linux" trong app chỉ hiện khi `~/.ssh/config` có `Host linuxtest`.
+
 ## Khe đăng nhập chung (Orca ≥ 1.4.237, sửa 24/10/2026)
 Từ Orca 1.4.237 mỗi acc có thư mục riêng `claude-profiles/<id>/home` và phiên Claude bị gắn cố định vào thư mục lúc mở, nên chọn acc khác trong Orca chỉ áp dụng cho phiên mở sau. Để đổi acc mà phiên đang chạy (kể cả teammate) chạy tiếp, không cần thoát:
 - Orca luôn để ở **System default**: mọi pane mở `claude` dùng `~/.claude` và mục Keychain chung `Claude Code-credentials` (khe chung).
@@ -109,13 +125,14 @@ Trong popover: công tắc tổng; thẻ "Đang dùng" gọn 2 dòng (acc, % khu
 
 ### Máy test Linux (`linuxtest`, chạy test qua `~/bin/rtest`)
 Mục "Máy test Linux" cuối popover: dòng thu gọn = slot đang chạy / tổng slot, số job đang chờ, CPU, RAM; mở ra = thanh CPU (kèm tải 1/5/15 phút) và RAM (kèm swap), giờ máy đã bật, từng slot đang chạy (dự án · worktree, lệnh, đã chạy bao lâu; tooltip = thư mục + lệnh đầy đủ), slot trống, "Kiểm lại".
+- Chỉ hiện khi `linuxtest` là Host trong cấu hình SSH (`ssh -G linuxtest` ra HostName riêng, kiểm một lần lúc mở app, không kết nối); máy không có thì ẩn hẳn, không chạy ssh.
 - App tự chạy `ssh linuxtest ~/bin/rtest-machine-status` mỗi 15 giây (`TestMachineMonitor`, tách khỏi phần đổi acc để không bao giờ phải chờ máy khác). Máy tắt/mất mạng → dòng đỏ "Không kết nối được linuxtest" sau ≤ 3 giây.
 - `~/bin/rtest-machine-status` (python3, bản gốc trên Mac cạnh `~/bin/rtest-run`, chép sang Linux bằng scp rồi `mv`): CPU đo 1 giây từ `/proc/stat`, RAM từ `/proc/meminfo`, slot từ `rtest-run --status`, job đang chờ = tiến trình `rtest-run` gốc trừ số slot bận.
 - Màu tiêu đề theo `TestMachineAlert.level(for:)` trong `TestMachineModels.swift`.
 
 ```bash
 cd menubar-app
-swift test                  # gồm test: app ghi config → pick-next-account.js đọc đúng
+swift test                  # gồm test: app ghi config → pick-next-account.js đọc đúng (chưa có config.json thì dùng config.example.json)
 ./build-menubar-app.sh      # build release → ~/Applications/Orca Autoswitch.app (kèm icon AppIcon.icns) và mở lên
 swift make-app-icon.swift   # vẽ lại AppIcon.icns (⟳ trắng trên nền xanh), chỉ cần khi đổi icon
 ```
@@ -133,7 +150,7 @@ tail -f ~/Library/Logs/orca-account-autoswitch.log
 # thử chế độ ngủ (xem quyết định, không gửi)
 ELECTRON_RUN_AS_NODE=1 /Applications/Orca.app/Contents/MacOS/Orca night-watch.js --dry-run
 # cài / gỡ launch agent (chế độ ngủ: com.trung.orca-night-watch.plist, cùng cách)
-cp com.trung.orca-account-autoswitch.plist ~/Library/LaunchAgents/ && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist
+sed "s#/Users/trungnguyen#$HOME#g" com.trung.orca-account-autoswitch.plist > ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist
 launchctl bootout gui/$(id -u)/com.trung.orca-account-autoswitch && rm ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist
 ```
 
