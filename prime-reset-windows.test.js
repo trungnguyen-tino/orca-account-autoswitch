@@ -87,9 +87,11 @@ test('records the new window, or when to try again', () => {
 
 test('the login that runs out first is refreshed, expired ones included; fresh or missing ones never', () => {
   const login = (id, expiresAt) => ({ account: { id }, expiresAt });
-  const logins = [login('fresh', NOW + 5 * HOUR), login('soon', NOW + 30 * 60_000), login('expired', NOW - HOUR), login('none', null)];
+  const logins = [login('fresh', NOW + 5 * HOUR), login('soon', NOW + 3 * 60_000), login('later', NOW + 30 * 60_000), login('expired', NOW - HOUR), login('none', null)];
   assert.equal(nextLoginToRefresh(logins, NOW).id, 'expired');
-  assert.equal(nextLoginToRefresh([login('soon', NOW + 30 * 60_000), login('fresh', NOW + 5 * HOUR)], NOW).id, 'soon');
+  assert.equal(nextLoginToRefresh([login('soon', NOW + 3 * 60_000), login('fresh', NOW + 5 * HOUR)], NOW).id, 'soon');
+  // Claude Code refreshes only in the last ~5 minutes: a login with 30 minutes left is not due yet.
+  assert.equal(nextLoginToRefresh([login('later', NOW + 30 * 60_000)], NOW), null);
   assert.equal(nextLoginToRefresh([login('fresh', NOW + 5 * HOUR), login('none', null)], NOW), null);
 });
 

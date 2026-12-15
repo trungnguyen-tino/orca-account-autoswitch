@@ -3,10 +3,11 @@ import SwiftUI
 @main
 struct OrcaAutoswitchMenuBarApp: App {
     @State private var store = AutoswitchStore()
+    @State private var testMachine = TestMachineMonitor()
 
     var body: some Scene {
         MenuBarExtra {
-            MenuPanelView(store: store)
+            MenuPanelView(store: store, testMachine: testMachine)
         } label: {
             MenuBarLabel(store: store)
         }
@@ -14,28 +15,45 @@ struct OrcaAutoswitchMenuBarApp: App {
     }
 }
 
-/// What sits in the macOS menu bar: a state icon plus the active account's used %.
+/// What sits in the macOS menu bar: a state icon plus active Claude and Antigravity (`agy`) used %,
+/// and 💳 while an account renews within `AccountRule.renewalNoticeDays` ("Quản lý acc").
 struct MenuBarLabel: View {
     let store: AutoswitchStore
 
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: symbol)
-            if let usageText { Text(usageText) }
+            if let labelText { Text(labelText) }
         }
     }
 
     private var symbol: String {
-        if store.config?.enabled == false { return "pause.circle" }
-        if store.state?.action == "error" || store.errorMessage != nil { return "exclamationmark.triangle" }
+        let claudeOff = store.config?.enabled == false
+        let agyOff = store.config?.agy?.enabled != true
+        if store.errorMessage != nil || store.state?.action == "error" || store.state?.agy?.action == "error" {
+            return "exclamationmark.triangle"
+        }
+        if claudeOff && agyOff { return "pause.circle" }
         return "arrow.triangle.2.circlepath"
     }
 
-    private var usageText: String? {
-        guard store.config?.enabled != false,
-              let state = store.state,
-              let id = state.activeAccountId,
-              let used = state.usage?[id] ?? nil else { return nil }
-        return "\(Int(used.rounded()))%"
+    private var labelText: String? {
+        var parts: [String] = []
+        if store.config?.enabled != false,
+           let state = store.state,
+           let id = state.activeAccountId,
+           let used = state.usage?[id] ?? nil {
+            parts.append("\(Int(used.rounded()))%")
+        }
+        if store.config?.agy?.enabled == true,
+           let agy = store.state?.agy,
+           let id = agy.activeAccountId,
+           let used = agy.usage?[id] ?? nil {
+            parts.append("A:\(Int(used.rounded()))%")
+        }
+        if store.config?.allRules.contains(where: { $0.renewalIsDue() }) == true {
+            parts.append("💳")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

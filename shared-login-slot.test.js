@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { newerLogin, fingerprint } = require('./shared-login-slot');
+const { newerLogin, fingerprint, planName } = require('./shared-login-slot');
 
 const login = (accessToken, expiresAt, refreshToken = 'rt') => ({ accessToken, refreshToken, expiresAt });
 
@@ -23,4 +23,14 @@ test('fingerprints are short, stable and never the token itself', () => {
   assert.equal(fp, fingerprint(login('sk-ant-oat01-secret', 2)));
   assert.equal(fp.includes('secret'), false);
   assert.equal(fingerprint(undefined), null);
+});
+
+test('plan names follow Orca: Max carries its multiplier, the rest the subscription type', () => {
+  assert.equal(planName({ subscriptionType: 'team', rateLimitTier: 'default_claude_max_5x' }), 'team');
+  assert.equal(planName({ subscriptionType: 'max', rateLimitTier: 'default_claude_max_20x' }), 'max_20x');
+  assert.equal(planName({ subscriptionType: 'Max', rateLimitTier: 'default_claude_max_5x' }), 'max_5x');
+  assert.equal(planName({ subscriptionType: 'max' }), 'max');
+  assert.equal(planName({ subscriptionType: ' pro ' }), 'pro');
+  assert.equal(planName({ accessToken: 'x' }), null);
+  assert.equal(planName(undefined), null);
 });

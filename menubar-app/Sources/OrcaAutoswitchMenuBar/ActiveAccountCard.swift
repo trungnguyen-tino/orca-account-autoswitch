@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Hero card for the account Orca is using now: big 5h gauge with the cap marker and a reset
-/// countdown, weekly / Fable lines, and what the last script run decided.
+/// Compact card for the account Orca is using now: 5h gauge with the cap marker and a reset
+/// countdown, the weekly gauge with its reset, and what the last script run decided — two lines.
 struct ActiveAccountCard: View {
     let store: AutoswitchStore
 
@@ -16,7 +16,8 @@ struct ActiveAccountCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(14)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)))
     }
@@ -27,13 +28,22 @@ struct ActiveAccountCard: View {
         let cap = rule.map { Double(state.businessHours == true ? $0.capBusinessHours : $0.capOffHours) }
         let windows = active.flatMap { state.windows?[$0.id] ?? nil }
 
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
+        // Two lines: account, 5h gauge and the cap in force; then the weekly gauge and the last run.
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text("ĐANG DÙNG").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(active.map(state.displayName) ?? "—").font(.title3.weight(.semibold))
+                    HStack(spacing: 5) {
+                        Text(active.map(state.displayName) ?? "—").font(.headline).lineLimit(1)
+                        if let plan = rule?.plan ?? active?.plan { PlanTag(plan: plan) }
+                    }
                 }
-                Spacer()
+                .frame(width: 230, alignment: .leading)
+                if let session = windows?.session {
+                    sessionGauge(session, cap: cap)
+                } else {
+                    Spacer()
+                }
                 if let inHours = state.businessHours {
                     Label(
                         "\(inHours ? "Giờ hành chính" : "Ngoài giờ")\(cap.map { " · trần \(Int($0))%" } ?? "")",
@@ -45,60 +55,58 @@ struct ActiveAccountCard: View {
                     .background(Capsule().fill((inHours ? Color.blue : Color.indigo).opacity(0.15)))
                 }
             }
-            if let session = windows?.session {
-                sessionGauge(session, cap: cap)
-            }
             HStack(spacing: 18) {
-                secondaryLine("Tuần", windows?.weekly, missing: "không có hạn mức tuần")
-                secondaryLine("Fable tuần", windows?.fableWeekly, missing: "không có")
+                weeklyGauge(windows?.weekly, cap: cap)
+                Spacer(minLength: 12)
+                lastRun(state)
             }
-            Divider()
-            lastRun(state)
         }
     }
 
+    /// "21%  ▬▬▬▬▬▬|  ↻ 00:00 · còn 42p" on one line; the cap tick sits on the bar.
     private func sessionGauge(_ session: UsageWindow, cap: Double?) -> some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(spacing: 10) {
             Text("\(Int(session.used.rounded()))%")
-                .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
+                .font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(UsageBar.tint(used: session.used, cap: cap))
-                .frame(minWidth: 70, alignment: .leading)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text("Khung 5 giờ")
-                    Spacer()
-                    if let cap { Text("trần \(Int(cap))%").foregroundStyle(.secondary) }
-                }
-                .font(.caption)
-                UsageBar(used: session.used, cap: cap, height: 10)
-                if let resetsAt = session.resetsAt {
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        HStack {
-                            Text("↻ Reset \(ResetFormat.label(resetsAt))")
-                            Spacer()
-                            Text(ResetFormat.remaining(resetsAt, now: context.date))
-                        }
-                        .font(.caption2.monospacedDigit())
+                .frame(width: 64, alignment: .trailing)
+            UsageBar(used: session.used, cap: cap, height: 8)
+            if let resetsAt = session.resetsAt {
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    Text("↻ \(ResetFormat.label(resetsAt)) · \(ResetFormat.remaining(resetsAt, now: context.date))")
+                        .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+            }
+        }
+        .help("Khung 5 giờ\(cap.map { " · trần \(Int($0))%" } ?? "")")
+    }
+
+    /// "Tuần  56%  ▬▬▬|  ↻ T4 20:00 · còn 3 ngày 22g": the weekly window counts toward the same cap,
+    /// and once it is used up the account is out until that reset.
+    private func weeklyGauge(_ window: UsageWindow?, cap: Double?) -> some View {
+        HStack(spacing: 8) {
+            Text("Tuần").foregroundStyle(.secondary)
+            if let window {
+                Text("\(Int(window.used.rounded()))%")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(UsageBar.tint(used: window.used, cap: cap))
+                UsageBar(used: window.used, cap: cap, height: 6)
+                    .frame(width: 120)
+                if let resetsAt = window.resetsAt {
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        Text("↻ \(ResetFormat.dayLabel(resetsAt)) · \(ResetFormat.remaining(resetsAt, now: context.date))")
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
                     }
                 }
-            }
-        }
-    }
-
-    private func secondaryLine(_ title: String, _ window: UsageWindow?, missing: String) -> some View {
-        HStack(spacing: 6) {
-            Text(title).foregroundStyle(.secondary)
-            if let window {
-                Text("\(Int(window.used.rounded()))%").fontWeight(.medium)
-                if let resetsAt = window.resetsAt {
-                    Text("↻ \(ResetFormat.label(resetsAt))").foregroundStyle(.secondary)
-                }
             } else {
-                Text(missing).foregroundStyle(.tertiary)
+                Text("không có hạn mức tuần").foregroundStyle(.tertiary)
             }
         }
         .font(.caption.monospacedDigit())
+        .help(window?.resetsAt.map { "Hạn mức tuần · reset \(ResetFormat.fullLabel($0))" } ?? "")
     }
 
     private func lastRun(_ state: AutoswitchState) -> some View {
@@ -113,9 +121,10 @@ struct ActiveAccountCard: View {
             Image(systemName: symbol).foregroundStyle(color)
             Text("\(state.updatedDate.formatted(date: .omitted, time: .standard)) · \(state.reason)")
                 .foregroundStyle(state.action == "error" ? Color.red : Color.secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
         .font(.caption)
+        .help(state.reason)
     }
 }

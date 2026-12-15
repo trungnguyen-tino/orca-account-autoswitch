@@ -8,11 +8,15 @@
 // any unexpected response leaves the account untouched.
 const fs = require('node:fs');
 const path = require('node:path');
-const { RuntimeClient } = require('/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/cli/runtime-client.js');
-const { decideSwitch, firstAvailable, ruleMatches, inRotation, isBusinessHours, effectiveUsedPercent, isStale, usageWindows } = require('./pick-next-account');
+// Orca 1.4.279 moved this from out/cli/runtime-client.js (same class and call() API).
+const { RuntimeClient } = require('/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/cli/runtime/client.js');
+const { decideSwitch, firstAvailable, sameUsageWindow, applyUsageFloors, ruleMatches, inRotation, isBusinessHours, effectiveUsedPercent, isStale, usageWindows } = require('./pick-next-account');
 const { nextAccountToPrime, nextLoginToRefresh, LOGIN_REFRESH_MARGIN_MS, runHello, primeRecord } = require('./prime-reset-windows');
 const slot = require('./shared-login-slot');
 const { findStuckPanes, resumePanes, SHARED_SESSIONS_DIR } = require('./resume-stuck-panes');
+const { findStuckBackgroundSessions, accountIdsResettingAt } = require('./stuck-background-sessions');
+const { writeHistorySummary } = require('./usage-history');
+const { runAgyAutoswitch } = require('./agy-autoswitch');
 
 const dryRun = process.argv.includes('--dry-run');
 const restore = process.argv.includes('--restore-system-default');
@@ -20,6 +24,7 @@ const STATE_PATH = path.join(__dirname, 'state.json');
 const PRIMES_PATH = path.join(__dirname, 'primes.json');
 const SWITCH_REQUEST_PATH = path.join(__dirname, 'switch-request.json');
 const REFRESH_REQUEST_PATH = path.join(__dirname, 'refresh-request.json');
+const LOG_PATH = path.join(require('node:os').homedir(), 'Library/Logs/orca-account-autoswitch.log');
 const LOGIN_REFRESH_PATH = path.join(__dirname, 'login-refresh.json');
 const LOGIN_RETRY_MS = 30 * 60_000;
 const REQUEST_TTL_MS = 10 * 60_000;
@@ -81,12 +86,54 @@ async function selectSystemDefault(client) {
   }
 }
 
+/**
+ * Panes stopped at a usage limit, or none this run when Orca's CLI does not answer in time (Orca busy or
+ * just restarted: 21/11 10:32 and 11:53 `orca terminal list` timed out and the whole run failed, blanking
+ * the menu bar). The pane check alone is never allowed to stop a run.
+ */
+function stuckPanesOrNone(sessionsDir) {
+  try {
+    return findStuckPanes(sessionsDir);
+  } catch (err) {
+    log('pane-error', `không đọc được pane qua orca CLI (${`${err.code ?? ''} ${err.message}`.trim()}) — lượt này bỏ qua bước dò pane`);
+    return [];
+  }
+}
+
+/**
+ * Background sessions stopped at a usage limit, with the accounts whose window resets at the time their
+ * notice names (stuck-background-sessions.js): shown in the menu bar, logged once when first seen. A
+ * switch cannot reach them. Never allowed to stop a run.
+ */
+function stuckBackgroundSessions(accounts, windows) {
+  let found;
+  try {
+    found = findStuckBackgroundSessions().map((s) => ({ ...s, accountIds: accountIdsResettingAt(s.notice, windows) }));
+  } catch (err) {
+    log('bg-error', `không đọc được phiên nền (${err.message})`);
+    return [];
+  }
+  let seen = [];
+  try {
+    seen = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8')).backgroundStuck ?? [];
+  } catch {
+    // first run, or the last one failed
+  }
+  for (const s of found) {
+    if (seen.some((x) => x.sessionId === s.sessionId && x.notice === s.notice)) continue;
+    const who = s.accountIds.map((id) => accountName(accounts.find((a) => a.id === id))).join(' / ') || 'acc không rõ';
+    log('bg-stuck', `phiên nền "${s.name}" (${s.cwd}) kẹt hạn mức của ${who}: ${s.notice} — đổi acc không tới phiên nền; `
+      + `dừng nó trong \`claude agents\` rồi mở lại trong pane thường: cd '${s.cwd}' && claude -r ${s.sessionId}`);
+  }
+  return found;
+}
+
 /** Moves `toId` into the shared login, then prompts the panes that stopped at the old account's limit. */
 async function switchShared({ client, sharedState, accounts, toId, orcaActiveId }) {
   await slot.moveIntoShared(sharedState, accounts, toId);
   if (orcaActiveId !== null) await selectSystemDefault(client);
   await sleep(RESUME_DELAY_MS);
-  const resumed = resumePanes(findStuckPanes(SHARED_SESSIONS_DIR));
+  const resumed = resumePanes(stuckPanesOrNone(SHARED_SESSIONS_DIR));
   if (resumed.length) log('resume', `gõ tiếp vào ${resumed.length} pane: ${resumed.join(' | ')}`);
   return resumed.length ? ` · gõ tiếp ${resumed.length} pane` : '';
 }
@@ -132,7 +179,7 @@ async function tendOldProfiles({ sharedState, accounts, busyOwners, usageById, c
       }
     }
     if (hosted && now - hosted.movedAt < RESCUE_COOLDOWN_MS) continue;
-    const stuck = findStuckPanes(path.join(slot.profileHome(ownerId), 'sessions'));
+    const stuck = stuckPanesOrNone(path.join(slot.profileHome(ownerId), 'sessions'));
     if (stuck.length === 0) continue;
 
     const pick = firstAvailable({ accounts, usageById, config, now, excludeIds: new Set(inUse), busyIds: busyOwners });
@@ -234,6 +281,14 @@ async function main() {
   const { result } = await client.call('accounts.list', { refreshUsage: refreshAsked || new Date().getMinutes() % 5 === 0 });
   if (refreshAsked) log('refresh', 'đọc lại usage mọi acc theo yêu cầu trên menubar');
   const { accounts, activeAccountId: orcaActiveId } = result.claude;
+  // "Lịch sử theo ngày" for the menu bar, rebuilt from this log; never allowed to stop a run.
+  if (!dryRun) {
+    try {
+      writeHistorySummary({ logPath: LOG_PATH, accounts, now: Date.now() });
+    } catch (err) {
+      log('history-error', err.message);
+    }
+  }
   if (restore) {
     await slot.restoreSystemDefault(sharedState, accounts);
     return log('restore', 'System default (~/.claude) đã nhận lại login gốc; chọn acc trong Orca để xoay lại');
@@ -250,28 +305,50 @@ async function main() {
     usageById.delete(ownerId);
   }
   // On System default Orca reads the shared login, i.e. the live account; a reading taken before the
-  // last move still belongs to the previous account.
+  // last move still belongs to the previous account. So can a later one, from a session still finishing
+  // with the previous login (24/10 16:09: 18% read as 95% → needless switch): the live account's own
+  // profile item holds the same login, and a reading whose 5h window differs from it is dropped.
   const activeLimits = result.rateLimits.claude;
   const provenance = activeLimits?.usageMetadata?.authProvenance;
   if (orcaActiveId === null && sharedState.liveAccountId && !provenance?.startsWith('managed:')
-    && (activeLimits?.updatedAt ?? 0) > sharedState.movedAt) {
+    && (activeLimits?.updatedAt ?? 0) > sharedState.movedAt
+    && sameUsageWindow(activeLimits, usageById.get(sharedState.liveAccountId), Date.now())) {
     usageById.set(sharedState.liveAccountId, activeLimits);
   }
+  // Usage only grows inside a 5h window: the highest % seen per account stays its lower bound until the
+  // window resets, so a stale reading cannot bring back an account that just ran dry (applyUsageFloors).
+  const floored = applyUsageFloors(usageById, sharedState.floors, Date.now());
+  for (const [id, limits] of floored.usageById) usageById.set(id, limits);
+  sharedState.floors = floored.floors;
+  if (!dryRun) slot.writeState(sharedState);
 
   const now = Date.now();
   // Owners whose own profile folder still runs sessions, and accounts hosted in such folders.
   const busyOwners = slot.busyAccountIds(accounts.map((a) => a.id));
   const hostedIds = Object.values(sharedState.hosted ?? {}).map((h) => h.liveAccountId);
   const busyIds = new Set([...busyOwners, ...hostedIds]);
-  // Keyed by Orca account id: one email can be several accounts (one per organization).
-  const accountList = accounts.map(({ id, email, organizationUuid, organizationName }) => ({ id, email, organizationUuid, organizationName }));
+  // Keyed by Orca account id: one email can be several accounts (one per organization). `plan` (team,
+  // max_5x, pro…) tells the plans apart in the menu bar; owners lending their folder keep theirs parked.
+  const lentIds = new Set(Object.keys(sharedState.hosted ?? {}));
+  const accountList = accounts.map(({ id, email, organizationUuid, organizationName }) => ({ id, email, organizationUuid, organizationName, plan: slot.ownPlan(id, lentIds.has(id)) }));
   const usage = Object.fromEntries(accounts.map((a) => [a.id, effectiveUsedPercent(usageById.get(a.id), now)]));
   const windows = Object.fromEntries(accounts.map((a) => [a.id, usageWindows(usageById.get(a.id), now)]));
   const stale = accounts.filter((a) => isStale(usageById.get(a.id), now, config.maxStaleMinutes)).map((a) => a.id);
   const primes = readPrimes();
+  const backgroundStuck = stuckBackgroundSessions(accounts, windows);
+  const agy = await runAgyAutoswitch({
+    client,
+    rateLimits: result.rateLimits,
+    config,
+    refreshAsked,
+    dryRun,
+    now,
+    log,
+    takeRequest
+  });
   const report = (action, reason, activeAccountId) => {
     log(action, reason);
-    writeState({ action, reason, activeAccountId, accounts: accountList, businessHours: isBusinessHours(now, config.businessHours), usage, stale, windows, primes, hosted: sharedState.hosted ?? {} });
+    writeState({ action, reason, activeAccountId, accounts: accountList, businessHours: isBusinessHours(now, config.businessHours), usage, stale, windows, primes, hosted: sharedState.hosted ?? {}, backgroundStuck, agy });
   };
 
   // A pick in the menu bar app or in Orca's own account list (or the first run after the upgrade) is a
@@ -308,7 +385,7 @@ async function main() {
   // Usage readings lag: panes already stopped at the live account's limit switch it even under its cap.
   const liveRule = live && config.priority.find((r) => ruleMatches(r, live));
   if (decision.action === 'stay' && liveRule && liveRule.enabled !== false && now - sharedState.movedAt >= RESCUE_COOLDOWN_MS) {
-    const stuck = findStuckPanes(SHARED_SESSIONS_DIR);
+    const stuck = stuckPanesOrNone(SHARED_SESSIONS_DIR);
     if (stuck.length) {
       const pick = firstAvailable({ accounts, usageById, config, now, excludeIds: new Set([live.id]), busyIds });
       decision = pick.account

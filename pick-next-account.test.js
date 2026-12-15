@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { decideSwitch, firstAvailable, ruleMatches, isBusinessHours, effectiveUsedPercent, usageWindows, isExpired } = require('./pick-next-account');
+const { decideSwitch, firstAvailable, ruleMatches, isBusinessHours, effectiveUsedPercent, usageWindows, isExpired, sameUsageWindow, applyUsageFloors } = require('./pick-next-account');
 
 const MON_0900 = new Date(2026, 9, 12, 9, 0).getTime(); // Monday
 const MON_2000 = new Date(2026, 9, 12, 20, 0).getTime();
@@ -172,6 +172,17 @@ test('numbers Orca kept while the usage endpoint was rate limited count as an ol
   assert.match(r.reason, /~10%/);
 });
 
+test('rate limited with no numbers kept (Orca just restarted, 15/11 11:27) is no reading, not 0%', () => {
+  const nothingKept = { status: 'error', updatedAt: MON_0900, session: null, weekly: null, error: 'Claude usage is rate limited right now.', usageMetadata: { failureKind: 'rate-limited' } };
+  assert.equal(effectiveUsedPercent(nothingKept, MON_0900), null);
+  assert.equal(usageWindows(nothingKept, MON_0900), null);
+  const usage = { mkt: limits(MON_0900, 75), dev: nothingKept, bil: limits(MON_0900, 10) };
+  const r = decide(MON_0900, 'mkt', usage);
+  assert.deepEqual([r.action, r.toId], ['switch', 'bil']);
+  const pick = firstAvailable({ accounts, usageById: new Map(Object.entries(usage)), config, now: MON_0900, excludeIds: new Set(['mkt']) });
+  assert.deepEqual(pick.skipped, ['dev@example.com: dữ liệu lỗi']);
+});
+
 test('an account with a session still running on its own profile login is never chosen', () => {
   const r = decideSwitch({
     accounts,
@@ -246,4 +257,66 @@ test('an expired account is never chosen, and is moved off at once when in use (
   const r = decideSwitch({ accounts, activeAccountId: 'dev', usageById: usage, config: expiring, now: MON_0900 });
   assert.deepEqual([r.action, r.toId], ['switch', 'bil']); // mkt 75% is over its 70% business-hours cap
   assert.match(r.reason, /hết hạn dùng \(2026-10-11\)/);
+});
+
+test('readings whose 5h windows end at different times belong to different accounts', () => {
+  const at = (resetsAt) => ({ session: { usedPercent: 10, resetsAt } });
+  assert.equal(sameUsageWindow(at(MON_0900 + 3_600_000), at(MON_0900 + 3_600_000 + 60_000), MON_0900), true);
+  assert.equal(sameUsageWindow(at(MON_0900 + 3_600_000), at(MON_0900 + 4 * 3_600_000), MON_0900), false);
+  // A window already over (or none yet) proves nothing.
+  assert.equal(sameUsageWindow(at(MON_0900 - 60_000), at(MON_0900 + 4 * 3_600_000), MON_0900), true);
+  assert.equal(sameUsageWindow(undefined, at(MON_0900 + 3_600_000), MON_0900), true);
+});
+
+test('a plan without a 5h window (Claude Ultra) never takes the previous account\'s 5h reading (14/11 00:23)', () => {
+  // billing ran dry (100%, window until +4h); the live reading right after the move still shows it.
+  const live = { status: 'ok', updatedAt: MON_0900, session: { usedPercent: 100, resetsAt: MON_0900 + 4 * 3_600_000 }, weekly: { usedPercent: 71, resetsAt: MON_0900 + 86_400_000 } };
+  // The Ultra account's own reading, taken while that window ran: no 5h window at all.
+  const ultra = (ageMin) => ({ status: 'ok', updatedAt: MON_0900 - ageMin * 60_000, session: null, weekly: { usedPercent: 69, resetsAt: MON_0900 + 86_400_000 } });
+  assert.equal(sameUsageWindow(live, ultra(3), MON_0900), false);
+  assert.equal(sameUsageWindow(ultra(0), { ...live, updatedAt: MON_0900 - 3 * 60_000 }, MON_0900), false);
+  // Read before that window started (an hour ago): proves nothing.
+  assert.equal(sameUsageWindow(live, ultra(120), MON_0900), true);
+  // An errored reading has no session either, and proves nothing.
+  assert.equal(sameUsageWindow(live, { status: 'error', updatedAt: MON_0900, session: null }, MON_0900), true);
+});
+
+test('usage floors never stick to a plan without a 5h window (Claude Ultra)', () => {
+  const floors = { ultra: { used: 100, resetsAt: MON_0900 + 4 * 3_600_000 } };
+  const reading = (ageMin) => ({ status: 'ok', updatedAt: MON_0900 - ageMin * 60_000, session: null, weekly: { usedPercent: 69, resetsAt: MON_0900 + 86_400_000 } });
+  const fixed = applyUsageFloors(new Map([['ultra', reading(1)]]), floors, MON_0900);
+  assert.equal(fixed.usageById.get('ultra').session, null);
+  assert.equal(fixed.floors.ultra, undefined);
+  assert.equal(effectiveUsedPercent(fixed.usageById.get('ultra'), MON_0900), 69);
+  // A reading older than the floor's window can't tell: the floor stays.
+  const old = applyUsageFloors(new Map([['ultra', reading(120)]]), floors, MON_0900);
+  assert.equal(old.usageById.get('ultra').session.usedPercent, 100);
+});
+
+test('usage floors: an account seen at 98% is not chosen again on its stale 69% (24/10 16:35–16:44)', () => {
+  const ends = MON_0900 + 2 * 3_600_000;
+  const reading = (used, ageMin, resetsAt = ends) => ({ status: 'ok', updatedAt: MON_0900 - ageMin * 60_000, session: { usedPercent: used, resetsAt }, weekly: null });
+  // Run 1: dev in use at 98% (fresh); its own-folder reading is older.
+  const first = applyUsageFloors(new Map([['dev', reading(98, 0)]]), {}, MON_0900);
+  assert.deepEqual(first.floors.dev, { used: 98, resetsAt: ends });
+  // Run 2: dev left the login; only the stale 69% reading is around → raised back to 98%.
+  const second = applyUsageFloors(new Map([['dev', reading(69, 20)], ['bil', reading(10, 1)]]), first.floors, MON_0900 + 60_000);
+  assert.equal(second.usageById.get('dev').session.usedPercent, 98);
+  const r = decideSwitch({ accounts, activeAccountId: 'mkt', usageById: new Map([...second.usageById, ['mkt', reading(96, 0)]]), config, now: MON_0900 + 60_000 });
+  assert.deepEqual([r.action, r.toId], ['switch', 'bil']);
+});
+
+test('usage floors end with their window and never lower a newer reading', () => {
+  const ends = MON_0900 + 3_600_000;
+  const floors = { dev: { used: 90, resetsAt: ends } };
+  const fresh = { status: 'ok', updatedAt: MON_0900, session: { usedPercent: 5, resetsAt: ends + 5 * 3_600_000 } };
+  // A newer window (reset since): its own 5% stands and replaces the floor.
+  const newer = applyUsageFloors(new Map([['dev', fresh]]), floors, MON_0900);
+  assert.equal(newer.usageById.get('dev').session.usedPercent, 5);
+  assert.equal(newer.floors.dev.used, 5);
+  // Once the floor's window is over it is dropped.
+  assert.deepEqual(applyUsageFloors(new Map(), floors, ends + 1).floors, {});
+  // Errored readings (no numbers) are left alone.
+  const errored = applyUsageFloors(new Map([['dev', { status: 'error', usageMetadata: { failureKind: 'stale-token' } }]]), floors, MON_0900);
+  assert.equal(errored.usageById.get('dev').session, undefined);
 });

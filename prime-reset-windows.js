@@ -12,8 +12,10 @@ const FIVE_HOURS_MS = 5 * 3_600_000;
 const RETRY_AFTER_FAILURE_MS = 15 * 60_000;
 // Logins of idle accounts run out after ~8 h and Orca does not refresh them ("Claude usage has
 // expired. Start Claude in this account"), so their usage turns into LỖI. A hello as the account makes
-// Claude Code refresh the login in its own profile folder; it is sent this long before expiry.
-const LOGIN_REFRESH_MARGIN_MS = 45 * 60_000;
+// Claude Code refresh the login in its own profile folder. Claude Code only refreshes a login with
+// less than ~5 minutes left (a hello 45 minutes early refreshed nothing, 24/10), so it is sent inside
+// that window; runs come about every minute, and an already expired login is refreshed as well.
+const LOGIN_REFRESH_MARGIN_MS = 4 * 60_000;
 const CLAUDE = path.join(os.homedir(), '.local/bin/claude'); // launchd's PATH has no ~/.local/bin
 // Smallest request that still counts as using the account: Haiku, no tools, MCP, settings, hooks
 // or slash commands, no transcript (~3k input tokens, a few seconds).

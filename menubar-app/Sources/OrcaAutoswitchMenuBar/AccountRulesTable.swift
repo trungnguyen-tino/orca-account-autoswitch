@@ -3,11 +3,11 @@ import UniformTypeIdentifiers
 
 /// Column widths shared by the header and every row so the list lines up.
 private let capColumnWidth: CGFloat = 70
-private let sessionColumnWidth: CGFloat = 220
-private let weeklyColumnWidth: CGFloat = 106
-private let fableColumnWidth: CGFloat = 56
+private let sessionColumnWidth: CGFloat = 210
+private let weeklyColumnWidth: CGFloat = 236
+private let fableColumnWidth: CGFloat = 100
 
-/// Rotation list in priority order: one line per account with usage, 5h countdown and both caps.
+/// Rotation list in priority order: one line per account with usage, 5h and weekly countdowns and both caps.
 /// Rows reorder by drag and drop (handle on the left); the arrow on the right switches to that account.
 /// "Làm mới số liệu" re-reads every account's usage now instead of at the next 5-minute refresh.
 struct AccountRulesTable: View {
@@ -28,8 +28,8 @@ struct AccountRulesTable: View {
                 .help("Đọc lại hạn mức 5h / tuần / Fable của mọi acc ngay. Acc Anthropic đang chặn đọc (rate limited) giữ số cũ (~) tới khi Orca đọc lại được.")
                 Spacer()
                 Text("Khung 5h · reset").frame(width: sessionColumnWidth, alignment: .leading)
-                Text("Tuần").frame(width: weeklyColumnWidth, alignment: .leading)
-                Text("Fable").frame(width: fableColumnWidth, alignment: .trailing)
+                Text("Tuần · reset").frame(width: weeklyColumnWidth, alignment: .leading)
+                Text("Fable").frame(width: fableColumnWidth, alignment: .leading)
                 Text("Trần HC")
                     .fontWeight(inBusinessHours == true ? .bold : .regular)
                     .frame(width: capColumnWidth)
@@ -77,6 +77,16 @@ struct AccountRulesTable: View {
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.08)))
             }
         }
+        // onDrag has no "drag ended" callback and performDrop only fires when the drop lands on a row, so a
+        // drop in the gap between rows, outside the list, or a cancelled drag left that row stuck at half
+        // opacity. While a drag is on, watch the mouse button and end the drag state once it is released.
+        .task(id: draggingID) {
+            guard draggingID != nil else { return }
+            while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            if !Task.isCancelled { draggingID = nil }
+        }
     }
 }
 
@@ -100,8 +110,8 @@ private struct RowDropDelegate: DropDelegate {
 }
 
 /// One rotation entry on a single line: drag handle, priority badge (green = in use), rotation switch,
-/// name + tags, 5h gauge with reset time and countdown, weekly gauge, Fable %, both caps (the one in
-/// force highlighted) and the "use this account now" arrow.
+/// name + tags, 5h and weekly gauges each with reset time and countdown, both caps (the one in force
+/// highlighted) and the "use this account now" arrow.
 private struct AccountRow: View {
     let store: AutoswitchStore
     let rule: AccountRule
@@ -157,6 +167,8 @@ private struct AccountRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .help(name)
+                    if let plan = rule.plan ?? account?.plan { PlanTag(plan: plan) }
+                    RenewalTag(rule: rule)
                     if let primedAt, let resetsAt = prime?.resetsAt {
                         TagLabel(text: "MỒI", color: .blue)
                             .help("Đã gửi hello lúc \(ResetFormat.label(primedAt)) để bắt đầu khung 5h — khung này reset lúc \(ResetFormat.label(resetsAt)).")
@@ -177,12 +189,12 @@ private struct AccountRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(stale ? "Số có dấu ~ là số cũ: Orca chưa đọc lại acc này, khung đã reset tính 0%." : "")
-                SessionCell(window: windows?.session, cap: cap, stale: stale)
+                WindowCell(window: windows?.session, cap: cap, stale: stale)
                     .frame(width: sessionColumnWidth, alignment: .leading)
-                WeeklyCell(window: windows?.weekly, cap: cap, stale: stale)
+                WindowCell(window: windows?.weekly, cap: cap, stale: stale, weekly: true)
                     .frame(width: weeklyColumnWidth, alignment: .leading)
-                PercentCell(window: windows?.fableWeekly, cap: nil, stale: stale)
-                    .frame(width: fableColumnWidth, alignment: .trailing)
+                FableCell(window: windows?.fableWeekly, stale: stale)
+                    .frame(width: fableColumnWidth, alignment: .leading)
             }
             .opacity(rule.enabled && !rule.isExpired() ? 1 : 0.4)
             .layoutPriority(1)

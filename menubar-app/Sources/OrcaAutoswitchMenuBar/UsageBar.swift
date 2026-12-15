@@ -37,7 +37,7 @@ struct UsageBar: View {
 }
 
 /// "11%", "~11%" for an old reading, red at or over the cap; "–" when the plan has no such limit
-/// (e.g. Tino accounts have no weekly cap).
+/// (e.g. organization-plan accounts have no weekly cap).
 private func percentText(_ window: UsageWindow?, cap: Double?, stale: Bool) -> some View {
     Group {
         if let window {
@@ -50,61 +50,82 @@ private func percentText(_ window: UsageWindow?, cap: Double?, stale: Bool) -> s
     }
 }
 
-/// 5h window on one line of a row: bar, used %, reset time and a live countdown ("↻ 06:40 · 4g40p").
-struct SessionCell: View {
+/// One usage window on one line of a row: bar, used %, reset time and a live countdown.
+/// 5h: "↻ 06:40 · 4g40p". Weekly: always with the weekday ("↻ T4 20:00 · 3n22g"), drawn in orange once
+/// the week is used up — the account is out of rotation until that reset. "–" for plans without one.
+struct WindowCell: View {
     let window: UsageWindow?
     let cap: Double?
     let stale: Bool
+    var weekly = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             HStack(spacing: 6) {
                 UsageBar(used: window?.used ?? 0, cap: cap, stale: stale, height: 6)
-                    .frame(width: 52)
+                    .frame(width: 48)
                     .opacity(window == nil ? 0 : 1)
                 percentText(window, cap: cap, stale: stale)
-                    .frame(width: 52, alignment: .trailing)
-                if let resetsAt = window?.resetsAt {
-                    Text("↻ \(ResetFormat.label(resetsAt)) · \(ResetFormat.short(resetsAt, now: context.date))")
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    .frame(width: 46, alignment: .trailing)
+                if let window, let resetsAt = window.resetsAt {
+                    let usedUp = weekly && cap.map { window.used >= $0 } == true
+                    Text("↻ \(weekly ? ResetFormat.dayLabel(resetsAt) : ResetFormat.label(resetsAt)) · \(ResetFormat.short(resetsAt, now: context.date))")
+                        .font(.system(size: 12, weight: usedUp ? .semibold : .regular).monospacedDigit())
+                        .foregroundStyle(usedUp ? Color.orange : Color.secondary)
                         .lineLimit(1)
                 }
             }
             .font(.system(size: 13).monospacedDigit())
         }
+        .help(weekly ? weeklyHelp : "")
+    }
+
+    private var weeklyHelp: String {
+        guard let window else { return "Gói này không có hạn mức tuần chung" }
+        return window.resetsAt.map { "Hạn mức tuần · reset \(ResetFormat.fullLabel($0))" } ?? "Hạn mức tuần"
     }
 }
 
-/// Weekly window in a row: bar and used %, the reset time in the tooltip; "–" for plans without one.
-struct WeeklyCell: View {
+/// Secondary usage window of a row: blue bar (no cap — does not count toward it) and used %,
+/// with reset details in the tooltip. Used for Claude's Fable weekly and agy's Claude/GPT buckets.
+struct InfoWindowCell: View {
     let window: UsageWindow?
-    let cap: Double?
     let stale: Bool
+    let title: String
+    var emptyHelp = "Gói này không có hạn mức riêng"
 
     var body: some View {
         HStack(spacing: 6) {
-            UsageBar(used: window?.used ?? 0, cap: cap, stale: stale, height: 6)
+            UsageBar(used: window?.used ?? 0, cap: nil, stale: stale, height: 6)
                 .frame(width: 44)
                 .opacity(window == nil ? 0 : 1)
-            percentText(window, cap: cap, stale: stale)
-                .frame(width: 52, alignment: .trailing)
+            percentText(window, cap: nil, stale: stale)
+                .frame(width: 44, alignment: .trailing)
         }
         .font(.system(size: 13).monospacedDigit())
-        .help(window.map { w in w.resetsAt.map { "Hạn mức tuần · reset \(ResetFormat.label($0))" } ?? "Hạn mức tuần" } ?? "Gói này không có hạn mức tuần chung")
+        .help(help)
+    }
+
+    private var help: String {
+        guard let window else { return emptyHelp }
+        let reset = window.resetsAt.map { " · reset \(ResetFormat.fullLabel($0))" } ?? ""
+        return "\(title) (không tính vào trần)\(reset)"
     }
 }
 
-/// Fable weekly % in a row (shown only, never counted toward the cap); the reset time is in the tooltip.
-struct PercentCell: View {
+/// Fable weekly window of a row: blue bar (no cap — Fable doesn't count toward it) and used %.
+/// Its reset matches the weekly one shown beside it, so the reset sits in the tooltip only.
+struct FableCell: View {
     let window: UsageWindow?
-    let cap: Double?
     let stale: Bool
 
     var body: some View {
-        percentText(window, cap: cap, stale: stale)
-            .font(.system(size: 13).monospacedDigit())
-            .help(window?.resetsAt.map { "Reset \(ResetFormat.label($0))" } ?? "")
+        InfoWindowCell(
+            window: window,
+            stale: stale,
+            title: "Hạn mức tuần Fable",
+            emptyHelp: "Gói này không có hạn mức Fable riêng"
+        )
     }
 }
 
@@ -117,13 +138,42 @@ enum ResetFormat {
         return formatter
     }()
 
-    /// "20:50" when the reset is within 24 h, otherwise "T5 20:00" (CN = Sunday).
+    private static let dayMonth: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "dd/MM"
+        return formatter
+    }()
+
+    /// Nearest minute: Anthropic reports some resets as 19:59:59, which should read 20:00.
+    private static func minuteDate(_ epochMs: Double) -> Date {
+        Date(timeIntervalSince1970: (epochMs / 60_000).rounded() * 60)
+    }
+
+    /// "T5" … "CN" (Sunday).
+    private static func weekday(_ date: Date) -> String {
+        let weekday = Calendar.current.component(.weekday, from: date) // 1 = Sunday
+        return weekday == 1 ? "CN" : "T\(weekday)"
+    }
+
+    /// "20:50" when the reset is within 24 h, otherwise "T5 20:00".
     static func label(_ epochMs: Double) -> String {
-        let date = Date(timeIntervalSince1970: epochMs / 1000)
+        let date = minuteDate(epochMs)
         let time = clock.string(from: date)
         guard date.timeIntervalSinceNow > 86_400 else { return time }
-        let weekday = Calendar.current.component(.weekday, from: date) // 1 = Sunday
-        return (weekday == 1 ? "CN" : "T\(weekday)") + " " + time
+        return weekday(date) + " " + time
+    }
+
+    /// Weekly resets: always with the weekday ("T4 20:00", "CN 03:00") so a glance tells which day.
+    static func dayLabel(_ epochMs: Double) -> String {
+        let date = minuteDate(epochMs)
+        return weekday(date) + " " + clock.string(from: date)
+    }
+
+    /// Tooltips: "T4 11/11 20:00".
+    static func fullLabel(_ epochMs: Double) -> String {
+        let date = minuteDate(epochMs)
+        return "\(weekday(date)) \(dayMonth.string(from: date)) \(clock.string(from: date))"
     }
 
     /// "còn 4g 52p", "còn 12p", "còn 2 ngày 3g".

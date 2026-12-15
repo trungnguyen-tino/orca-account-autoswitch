@@ -64,6 +64,16 @@ private func scriptReason(configAt url: URL, active rule: AccountRule) throws ->
     #expect(primed.primes?["b"]?.error == "exit 1")
     let errorRun = try JSONDecoder().decode(AutoswitchState.self, from: Data(#"{"updatedAt":1,"action":"error","reason":"x"}"#.utf8))
     #expect(errorRun.usage == nil)
+    #expect(errorRun.backgroundStuck == nil)
+}
+
+/// stuck-background-sessions.js output as the script writes it (22/11: a /bg session stuck on work1).
+@Test func decodesStuckBackgroundSessionsWithTheirResumeCommand() throws {
+    let json = #"{"updatedAt":1,"action":"stay","reason":"r","backgroundStuck":[{"sessionId":"1b8ef5f5-8180-4cf9-a448-998af3721c38","name":"Thiết kế trang chủ Phase 7","cwd":"/Volumes/DATA/DemoWorkspace","notice":"You've hit your 5-hour limit · resets 12:10am (Asia/Saigon)","accountIds":["work1"]}]}"#
+    let stuck = try #require(try JSONDecoder().decode(AutoswitchState.self, from: Data(json.utf8)).backgroundStuck?.first)
+    #expect(stuck.name == "Thiết kế trang chủ Phase 7")
+    #expect(stuck.accountIds == ["work1"])
+    #expect(stuck.resumeCommand == "cd '/Volumes/DATA/DemoWorkspace' && claude -r 1b8ef5f5-8180-4cf9-a448-998af3721c38")
 }
 
 @MainActor @Test func editsAreWrittenToDiskAndHonouredByTheScript() throws {
@@ -71,6 +81,8 @@ private func scriptReason(configAt url: URL, active rule: AccountRule) throws ->
     defer { try? FileManager.default.removeItem(at: dir) }
     let store = AutoswitchStore(directory: dir, pollEvery: nil)
     let first = try #require(store.config?.priority.first)
+    store.update { $0.enabled = true }
+    store.ruleBinding(first.id, \.enabled, fallback: false).wrappedValue = true
 
     #expect(try scriptReason(configAt: dir.appending(path: "config.json"), active: first).contains("không đọc được usage"))
 
@@ -176,4 +188,117 @@ private func scriptReason(configAt url: URL, active rule: AccountRule) throws ->
     #expect(rule.isExpired(now: nextDay))
     let again = try JSONDecoder().decode(AccountRule.self, from: JSONEncoder().encode(rule))
     #expect(again.until == "2026-10-12")
+}
+
+@Test func decodesTheHistorySummaryTheScriptWrites() throws {
+    let json = #"{"generatedAt":1,"days":[{"date":"2026-10-24","switches":31,"accounts":{"A":{"used":381,"liveMinutes":648,"switchesTo":5}}},{"date":"2026-10-23","switches":0,"accounts":{}}]}"#
+    let history = try JSONDecoder().decode(HistorySummary.self, from: Data(json.utf8))
+    #expect(history.days.first?.accounts["A"] == HistoryEntry(used: 381, liveMinutes: 648, switchesTo: 5))
+    #expect(history.days.last?.accounts.isEmpty == true)
+}
+
+@Test func decodesAgyStateWithGeminiAndOtherBuckets() throws {
+    let json = #"""
+    {
+      "updatedAt": 1796988867769,
+      "action": "stay",
+      "reason": "claude ok",
+      "agy": {
+        "action": "stay",
+        "reason": "alice@example.com 24% < trần 95%",
+        "activeAccountId": "a1",
+        "accounts": [
+          {"id": "a1", "email": "alice@example.com"},
+          {"id": "a2", "email": "bob@example.com", "displayName": "Bob"}
+        ],
+        "usage": {"a1": 24, "a2": 100},
+        "stale": ["a2"],
+        "windows": {
+          "a1": {
+            "geminiSession": {"used": 18, "resetsAt": 1796990000000},
+            "geminiWeekly": {"used": 24, "resetsAt": 1797557626000},
+            "otherSession": {"used": 0, "resetsAt": null},
+            "otherWeekly": {"used": 10, "resetsAt": 1797552431000}
+          },
+          "a2": null
+        }
+      }
+    }
+    """#
+    let state = try JSONDecoder().decode(AutoswitchState.self, from: Data(json.utf8))
+    let agy = try #require(state.agy)
+    #expect(agy.activeAccount?.email == "alice@example.com")
+    #expect(agy.displayName(of: try #require(agy.accounts?.last)) == "bob@example.com · Bob")
+    #expect(agy.usage?["a1"] == .some(24))
+    #expect(agy.windows?["a1"]??.geminiWeekly == UsageWindow(used: 24, resetsAt: 1797557626000))
+    #expect(agy.windows?["a1"]??.otherWeekly == UsageWindow(used: 10, resetsAt: 1797552431000))
+    #expect(agy.windows?["a2"] == .some(nil))
+}
+
+@MainActor @Test func agySyncReorderAndManualSwitchWriteToDisk() throws {
+    let dir = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = AutoswitchStore(directory: dir, pollEvery: nil)
+    store.update {
+        $0.agy = AgyAutoswitchConfig(enabled: true, priority: [
+            AccountRule(email: "keep@gmail.com", enabled: true, capBusinessHours: 80, capOffHours: 90),
+            AccountRule(email: "gone@gmail.com", enabled: true, capBusinessHours: 95, capOffHours: 95)
+        ])
+    }
+    let state = #"""
+    {
+      "updatedAt": 1,
+      "action": "stay",
+      "reason": "r",
+      "agy": {
+        "action": "stay",
+        "reason": "r",
+        "activeAccountId": "k",
+        "accounts": [
+          {"id": "k", "email": "keep@gmail.com"},
+          {"id": "n", "email": "new@gmail.com"}
+        ]
+      }
+    }
+    """#
+    try Data(state.utf8).write(to: dir.appending(path: "state.json"))
+    store.reload()
+
+    #expect(store.agyAccountsMissingFromPriority.map(\.email) == ["new@gmail.com"])
+    #expect(store.agyRulesMissingFromOrca.map(\.email) == ["gone@gmail.com"])
+    store.syncAgyWithOrca()
+
+    #expect(store.config?.agy?.priority.map(\.email) == ["keep@gmail.com", "new@gmail.com"])
+    store.moveAgy("new@gmail.com", to: "keep@gmail.com")
+    #expect(store.config?.agy?.priority.map(\.email) == ["new@gmail.com", "keep@gmail.com"])
+
+    store.agyRuleBinding("new@gmail.com", \.capBusinessHours, fallback: 0).wrappedValue = 75
+    store.agyEnabledBinding.wrappedValue = false
+    let onDisk = try JSONDecoder().decode(AutoswitchConfig.self, from: Data(contentsOf: dir.appending(path: "config.json")))
+    #expect(onDisk.agy?.enabled == false)
+    #expect(onDisk.agy?.priority.first?.capBusinessHours == 75)
+
+    store.requestAgySwitch(to: "n")
+    let request = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appending(path: "agy-switch-request.json"))) as? [String: Any]
+    #expect(request?["accountId"] as? String == "n")
+    #expect(store.pendingAgySwitchID == "n")
+}
+
+@MainActor @Test func billingFieldsAreSavedForBothProvidersAndTheScriptStillDecides() throws {
+    let dir = try makeSandbox()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = AutoswitchStore(directory: dir, pollEvery: nil)
+    let first = try #require(store.config?.priority.first)
+    store.update { $0.enabled = true; $0.agy = AgyAutoswitchConfig(enabled: false, priority: [AccountRule(email: "g@x", enabled: true, capBusinessHours: 95, capOffHours: 95)]) }
+    store.ruleBinding(first.id, \.enabled, fallback: false).wrappedValue = true
+    store.ruleBinding(first.id, \.price, fallback: nil).wrappedValue = 1_200_000
+    store.ruleBinding(first.id, \.renewsOn, fallback: nil).wrappedValue = "2026-12-17"
+    store.agyRuleBinding("g@x", \.plan, fallback: nil).wrappedValue = "ultra"
+    store.agyRuleBinding("g@x", \.cycle, fallback: nil).wrappedValue = "year"
+
+    let onDisk = try JSONDecoder().decode(AutoswitchConfig.self, from: Data(contentsOf: dir.appending(path: "config.json")))
+    #expect(onDisk == store.config)
+    #expect(onDisk.priority[0].price == 1_200_000 && onDisk.priority[0].renewsOn == "2026-12-17")
+    #expect(onDisk.agy?.priority[0].plan == "ultra" && onDisk.agy?.priority[0].cycle == "year")
+    #expect(try scriptReason(configAt: dir.appending(path: "config.json"), active: first).contains("không đọc được usage"))
 }

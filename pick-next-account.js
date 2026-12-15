@@ -25,10 +25,13 @@ function windowUsedPercent(win, now) {
 
 /**
  * True when Orca has numbers for the account: a fresh reading, or the last one kept while Anthropic's
- * usage endpoint answers "rate limited" (Orca then retries later; the numbers count as old).
+ * usage endpoint answers "rate limited" (Orca then retries later; the numbers count as old). Rate limited
+ * with nothing kept (Orca restarted since its last reading, 15/11 11:27) is no reading, not 0%.
  */
 function hasReading(limits) {
-  return Boolean(limits && (limits.status === 'ok' || limits.usageMetadata?.failureKind === 'rate-limited'));
+  if (!limits) return false;
+  if (limits.status === 'ok') return true;
+  return limits.usageMetadata?.failureKind === 'rate-limited' && Boolean(limits.session || limits.weekly);
 }
 
 /**
@@ -77,6 +80,72 @@ function inRotation(rule, now) {
 /** True when Orca last read this account more than maxStaleMinutes ago, or kept old numbers (shown with "~"). */
 function isStale(limits, now, maxStaleMinutes) {
   return !limits?.updatedAt || limits.status !== 'ok' || now - limits.updatedAt > maxStaleMinutes * 60_000;
+}
+
+const SESSION_WINDOW_MS = 5 * 3_600_000;
+
+/**
+ * True when `reading` is a successful reading with no 5h window at all, taken while a 5h window ending at
+ * `endsAt` was running: the account's plan has no 5h limit (Claude Ultra), so that window isn't its own.
+ */
+function noSessionWindowDuring(reading, endsAt) {
+  return reading?.status === 'ok' && reading.session === null && reading.updatedAt > endsAt - SESSION_WINDOW_MS;
+}
+
+/**
+ * True when two readings can be the same account: each account has its own 5h window, so readings
+ * whose running windows end more than 10 minutes apart come from different accounts, and so do a
+ * running window and a reading taken meanwhile of a plan without one (14/11 00:23: billing's 100% read
+ * on the shared login right after the move was taken as the Ultra account's, which then sat at 100%).
+ * Without a running window on either side there is nothing to compare.
+ */
+function sameUsageWindow(a, b, now) {
+  const endA = a?.session?.resetsAt;
+  const endB = b?.session?.resetsAt;
+  if ((endA > now && noSessionWindowDuring(b, endA)) || (endB > now && noSessionWindowDuring(a, endB))) return false;
+  if (!(endA > now) || !(endB > now)) return true;
+  return Math.abs(endA - endB) <= 10 * 60_000;
+}
+
+/**
+ * Usage only grows inside a 5h window, so the highest % seen for an account stays a lower bound until
+ * that window resets, even when Orca's later reading of it is older (24/10 16:35–16:44: an account read
+ * at 98% while in use came back as a candidate at its stale 69%, was switched to again and ran out).
+ * Readings record floors; floors raise readings of the same (or an older, finished) window.
+ *
+ * @param {Map<string, object>} usageById  accountId -> Orca rateLimits object
+ * @param {Object<string, {used: number, resetsAt: number}>} floors  saved from earlier runs
+ * @returns {{floors: object, usageById: Map<string, object>}} floors still running, raised readings
+ */
+function applyUsageFloors(usageById, floors, now) {
+  const sameWindow = (a, b) => Math.abs(a - b) <= 10 * 60_000;
+  const next = {};
+  for (const [id, floor] of Object.entries(floors ?? {})) if (floor.resetsAt > now) next[id] = floor;
+  for (const [id, limits] of usageById) {
+    const session = limits?.session;
+    if (!hasReading(limits) || !(session?.resetsAt > now)) continue;
+    const floor = next[id];
+    const newerWindow = !floor || (!sameWindow(floor.resetsAt, session.resetsAt) && session.resetsAt > floor.resetsAt);
+    if (newerWindow || (sameWindow(floor.resetsAt, session.resetsAt) && session.usedPercent > floor.used)) {
+      next[id] = { used: session.usedPercent, resetsAt: session.resetsAt };
+    }
+  }
+  const raised = new Map(usageById);
+  for (const [id, floor] of Object.entries(next)) {
+    const limits = raised.get(id);
+    if (!hasReading(limits)) continue;
+    // The plan has no 5h window (Claude Ultra): a floor for one can only have come from another account.
+    if (noSessionWindowDuring(limits, floor.resetsAt)) {
+      delete next[id];
+      continue;
+    }
+    const session = limits.session;
+    const running = session?.resetsAt > now;
+    if (running && !sameWindow(session.resetsAt, floor.resetsAt)) continue; // a newer window than the floor's
+    if (running && session.usedPercent >= floor.used) continue;
+    raised.set(id, { ...limits, session: { ...(session ?? {}), usedPercent: floor.used, resetsAt: floor.resetsAt } });
+  }
+  return { floors: next, usageById: raised };
 }
 
 /** Labels, caps and usage readers shared by decideSwitch and firstAvailable. */
@@ -175,4 +244,4 @@ function decideSwitch({ accounts, activeAccountId, usageById, config, now, busyI
   };
 }
 
-module.exports = { decideSwitch, firstAvailable, hasReading, ruleMatches, isExpired, inRotation, isBusinessHours, effectiveUsedPercent, windowUsedPercent, isStale, usageWindows };
+module.exports = { decideSwitch, firstAvailable, hasReading, sameUsageWindow, applyUsageFloors, ruleMatches, isExpired, inRotation, isBusinessHours, effectiveUsedPercent, windowUsedPercent, isStale, usageWindows };

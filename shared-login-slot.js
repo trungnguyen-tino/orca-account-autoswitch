@@ -269,6 +269,29 @@ function ownLoginExpiresAt(accountId) {
 }
 
 /**
+ * The plan a login was issued for, named as Orca names it (`planType`): pro, max_5x, max_20x, team,
+ * enterprise…; null when there is no login. Max carries its multiplier from `rateLimitTier`.
+ */
+function planName(oauth) {
+  const type = typeof oauth?.subscriptionType === 'string' ? oauth.subscriptionType.trim().toLowerCase() : '';
+  if (!type) return null;
+  const multiplier = /(?:^|_)max_(\d+x)$/i.exec(String(oauth.rateLimitTier ?? '').trim())?.[1];
+  return type === 'max' && multiplier ? `max_${multiplier.toLowerCase()}` : type;
+}
+
+/**
+ * An account's plan, read from its own login. An owner lending its old profile folder (`hosted`) has
+ * another account's login there; its own is parked meanwhile. null when unreadable this time.
+ */
+function ownPlan(accountId, lent = false) {
+  try {
+    return planName(readItem(lent ? parkService(accountId) : ownService(accountId))?.claudeAiOauth);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Accounts that still have a running Claude session pinned to their own profile folder (started before
  * the shared login, or launched while another account was picked in Orca). Moving such an account into
  * the shared login would put the same token in two Keychain items in use at once; both sides then
@@ -306,6 +329,8 @@ module.exports = {
   hostInOldProfile,
   releaseOldProfile,
   ownLoginExpiresAt,
+  ownPlan,
+  planName,
   restoreSystemDefault,
   busyAccountIds,
   newerLogin,

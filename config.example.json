@@ -1,4 +1,21 @@
 {
+  "agy": {
+    "enabled": true,
+    "priority": [
+      {
+        "capBusinessHours": 95,
+        "capOffHours": 95,
+        "email": "agy-primary@gmail.com",
+        "enabled": true
+      },
+      {
+        "capBusinessHours": 95,
+        "capOffHours": 95,
+        "email": "agy-backup@gmail.com",
+        "enabled": true
+      }
+    ]
+  },
   "businessHours": {
     "days": [1, 2, 3, 4, 5],
     "end": "17:30",

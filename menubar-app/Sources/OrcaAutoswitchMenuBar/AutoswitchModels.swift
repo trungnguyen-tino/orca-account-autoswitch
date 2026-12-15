@@ -16,6 +16,13 @@ struct AutoswitchConfig: Codable, Equatable {
     /// "Chế độ ngủ": every 10 minutes an Opus review tells quiet Claude panes how to go on (night-watch.js);
     /// turns itself off when business hours start. Missing = off.
     var nightWatch: Bool?
+    /// Antigravity (`agy`) account rotation settings. Missing = auto-switch off, quota view still works.
+    var agy: AgyAutoswitchConfig?
+}
+
+struct AgyAutoswitchConfig: Codable, Equatable {
+    var enabled: Bool
+    var priority: [AccountRule]
 }
 
 struct BusinessHours: Codable, Equatable {
@@ -40,6 +47,15 @@ struct AccountRule: Codable, Equatable, Identifiable {
     /// Last day ("yyyy-MM-dd", local) the account may be used: its subscription ends and is not renewed.
     /// From the next day the script treats it like rotation off and moves off it. `nil` = no end.
     var until: String?
+    /// Plan picked by hand in "Quản lý acc" (pro, max_5x, team, ultra, free…). Claude: overrides the plan
+    /// read from the login (state.json `accounts[].plan`); Antigravity: the only source, Orca reports none.
+    var plan: String?
+    /// What one billing period costs, in VND.
+    var price: Int?
+    /// A renewal day ("yyyy-MM-dd", local); the next ones follow every `cycle` from it (AccountPlanBilling.swift).
+    var renewsOn: String?
+    /// Billing period: "month" (also when missing) or "year".
+    var cycle: String?
 
     /// `until` has passed (the day after it has started).
     func isExpired(now: Date = Date()) -> Bool {
@@ -69,6 +85,8 @@ struct OrcaAccount: Codable, Equatable, Identifiable {
     var email: String
     var organizationUuid: String?
     var organizationName: String?
+    /// Plan of the account's own login (team, max_5x, pro…); missing when the script could not read it.
+    var plan: String?
 }
 
 /// Mirror of ../state.json, written by the script after every run (including errors).
@@ -95,6 +113,11 @@ struct AutoswitchState: Codable, Equatable {
     /// owner account id → the account its old profile folder hosts for sessions opened before the
     /// shared login (shared-slot.json `hosted`).
     var hosted: [String: HostedLogin]?
+    /// Background sessions (/bg) stopped at a usage limit: the Claude Code daemon runs them on its own copy
+    /// of the login, so a switch never reaches them (stuck-background-sessions.js). Missing on error runs.
+    var backgroundStuck: [StuckBackgroundSession]?
+    /// Antigravity (`agy`) accounts, Gemini/3P quota windows, and last switch decision.
+    var agy: AgyAutoswitchState?
 
     var updatedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 
@@ -116,7 +139,7 @@ struct UsageWindow: Codable, Equatable {
     var resetsAt: Double?
 }
 
-/// `nil` window = the plan has no such limit (Tino accounts have no overall weekly cap).
+/// `nil` window = the plan has no such limit (organization-plan accounts have no overall weekly cap).
 struct AccountWindows: Codable, Equatable {
     var session: UsageWindow?
     var weekly: UsageWindow?
@@ -132,8 +155,65 @@ struct PrimeRecord: Codable, Equatable {
     var error: String?
 }
 
+/// A background session stopped at a usage limit (state.json `backgroundStuck`).
+struct StuckBackgroundSession: Codable, Equatable, Identifiable {
+    var sessionId: String
+    var name: String
+    var cwd: String
+    /// Claude Code's own notice, e.g. "You've hit your 5-hour limit · resets 12:10am (Asia/Saigon)".
+    var notice: String
+    /// Accounts whose window resets at the notice's time: the one the session is stuck on.
+    var accountIds: [String]
+
+    var id: String { sessionId }
+
+    /// Resumes it in a normal pane, which runs on the shared login (once stopped in `claude agents`).
+    var resumeCommand: String { "cd '\(cwd)' && claude -r \(sessionId)" }
+}
+
 /// An old profile folder lending its login slot: which account runs there now (epoch ms).
 struct HostedLogin: Codable, Equatable {
     var liveAccountId: String
     var movedAt: Double?
+}
+
+/// One managed Antigravity (`agy`) account saved in Orca (`state.json` `agy.accounts`).
+struct AgyAccount: Codable, Equatable, Identifiable {
+    var id: String
+    var email: String
+    var displayName: String?
+}
+
+/// Four quota buckets of an Antigravity account: Gemini 5h/weekly (caps apply here) + Claude & GPT 5h/weekly.
+struct AgyAccountWindows: Codable, Equatable {
+    var geminiSession: UsageWindow?
+    var geminiWeekly: UsageWindow?
+    var otherSession: UsageWindow?
+    var otherWeekly: UsageWindow?
+}
+
+/// Mirror of `state.json.agy`, written by `agy-autoswitch.js` on every run.
+struct AgyAutoswitchState: Codable, Equatable {
+    /// off | stay | switch | dry-run | error
+    var action: String
+    var reason: String
+    var activeAccountId: String?
+    var accounts: [AgyAccount]?
+    /// account id → Gemini effective used % (max of Gemini 5h and Gemini weekly); `null` = reading error.
+    var usage: [String: Double?]?
+    var stale: [String]?
+    var windows: [String: AgyAccountWindows?]?
+
+    var activeAccount: AgyAccount? { accounts?.first { $0.id == activeAccountId } }
+
+    func account(for rule: AccountRule) -> AgyAccount? {
+        accounts?.first { $0.email == rule.email }
+    }
+
+    func displayName(of account: AgyAccount) -> String {
+        if let name = account.displayName, !name.isEmpty, name != account.email {
+            return "\(account.email) · \(name)"
+        }
+        return account.email
+    }
 }

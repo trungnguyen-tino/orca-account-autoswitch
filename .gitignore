@@ -6,9 +6,12 @@ config.json.bak-*
 state.json
 primes.json
 shared-slot.json
+agy-slot.json
 login-refresh.json
 night-watch-state.json
 switch-request.json
+agy-switch-request.json
+history-summary.json
 refresh-request.json
 *.tmp
 night-reports/
