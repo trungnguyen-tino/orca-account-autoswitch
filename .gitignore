@@ -22,3 +22,6 @@ backup-*/
 # Build output and macOS noise
 menubar-app/.build/
 .DS_Store
+
+# Internal plans
+plans/

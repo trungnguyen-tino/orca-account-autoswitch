@@ -8,9 +8,7 @@ import SwiftUI
 /// and external edits (text editor, the script's state.json) are picked up by polling.
 @MainActor @Observable
 final class AutoswitchStore {
-    static let projectDirectory = URL(fileURLWithPath: NSHomeDirectory())
-        .appending(path: "Sites/orca-account-autoswitch")
-    static let agentLabel = "com.trung.orca-account-autoswitch"
+    static let agentLabel = AppInstaller.autoswitchAgent.label
 
     private(set) var config: AutoswitchConfig?
     private(set) var state: AutoswitchState?
@@ -35,7 +33,7 @@ final class AutoswitchStore {
     /// Bytes last read/written, so polling only re-decodes when someone else changed the file.
     private var lastConfigData: Data?
 
-    init(directory: URL = AutoswitchStore.projectDirectory, pollEvery interval: Duration? = .seconds(5)) {
+    init(directory: URL = AppInstaller.dataDirectory, pollEvery interval: Duration? = .seconds(5)) {
         configURL = directory.appending(path: "config.json")
         stateURL = directory.appending(path: "state.json")
         historyURL = directory.appending(path: "history-summary.json")

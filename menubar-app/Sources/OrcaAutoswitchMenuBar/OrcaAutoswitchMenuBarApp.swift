@@ -2,13 +2,21 @@ import SwiftUI
 
 @main
 struct OrcaAutoswitchMenuBarApp: App {
-    @State private var store = AutoswitchStore()
+    /// What still blocks the install (no Orca…), shown at the top of the popover.
+    @State private var setupProblems: [String]
+    @State private var store: AutoswitchStore
     /// nil on a Mac without a `linuxtest` SSH host: no "Máy test Linux" section, nothing polled.
     @State private var testMachine = TestMachineMonitor.isSSHHostConfigured() ? TestMachineMonitor() : nil
 
+    init() {
+        // Before the store's first read: the first start creates config.json.
+        _setupProblems = State(initialValue: AppInstaller().install())
+        _store = State(initialValue: AutoswitchStore())
+    }
+
     var body: some Scene {
         MenuBarExtra {
-            MenuPanelView(store: store, testMachine: testMachine)
+            MenuPanelView(store: store, testMachine: testMachine, setupProblems: setupProblems)
         } label: {
             MenuBarLabel(store: store)
         }

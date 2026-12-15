@@ -2,21 +2,15 @@
 
 Tự đổi tài khoản Claude đang active trong Orca theo % usage, giờ hành chính và thứ tự ưu tiên. Launchd chạy mỗi 60 giây (5 phút là quá thưa: có lúc acc tăng 15–17% mỗi 5 phút, vượt trần rồi chạm 100% giữa hai lượt).
 
-## Cài trên máy mới
-Cần: macOS, Orca ≥ 1.4.237 ở `/Applications/Orca.app` (đã thêm các acc Claude), Claude Code ở `~/.local/bin/claude`, Xcode Command Line Tools (build app thanh menu).
+## Cài đặt
+Cần: macOS 14+, Orca ≥ 1.4.237 ở `/Applications/Orca.app` (đã thêm các acc Claude), Claude Code ở `~/.local/bin/claude` (cho mồi reset và giữ đăng nhập). Không cần Node hay Xcode: script chạy bằng Node có sẵn trong Orca.
 
-```bash
-# app thanh menu đọc đúng thư mục ~/Sites/orca-account-autoswitch
-git clone https://github.com/trungnguyen-tino/orca-account-autoswitch.git ~/Sites/orca-account-autoswitch
-cd ~/Sites/orca-account-autoswitch
-cp config.example.json config.json   # rồi sửa theo acc của mình (mục "Cấu hình")
-node --test                           # test luật chọn acc
-# launch agent: plist ghi đường dẫn máy gốc, sed đổi sang $HOME lúc chép (chế độ ngủ: com.trung.orca-night-watch.plist, cùng cách)
-sed "s#/Users/trungnguyen#$HOME#g" com.trung.orca-account-autoswitch.plist > ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist
-cd menubar-app && ./build-menubar-app.sh
-```
-Mục "Máy test Linux" trong app chỉ hiện khi `~/.ssh/config` có `Host linuxtest`.
+1. Tải `Orca-Autoswitch-<phiên bản>.dmg` ở [Releases](https://github.com/trungnguyen-tino/orca-account-autoswitch/releases), kéo **Orca Autoswitch** vào Applications rồi mở (app đã ký Developer ID + notarize).
+2. Lần mở đầu app tự cài (`AppInstaller.swift`, chạy lại mỗi lần mở, chỉ đụng phần đã đổi): chép script vào `~/Library/Application Support/Orca Autoswitch/`, tạo `config.json` với tự đổi acc **TẮT** và danh sách trống, ghi + nạp 2 launch agent (`com.trung.orca-account-autoswitch` mỗi 60 giây, `com.trung.orca-night-watch` mỗi 10 phút). Thiếu Orca/Claude Code thì app báo dòng cam ở đầu popover.
+3. Đợi ~1 phút cho lượt chạy đầu, bấm "Cập nhật danh sách" (Claude và tab Antigravity) để lấy acc từ Orca, chỉnh trần/thứ tự, rồi bật công tắc tổng. Lượt chạy đầu chuyển acc đang chọn trong Orca vào khe chung `~/.claude` (Orca về System default), login cũ của `~/.claude` được cất vào Keychain.
+4. Gỡ: nút "Gỡ cài đặt…" trong app (cần Orca đang mở) — dừng agent, trả login gốc cho System default, xoá agent + thư mục dữ liệu; rồi kéo app vào Thùng rác.
+
+Mọi file cấu hình/trạng thái nhắc tới bên dưới (`config.json`, `state.json`, `shared-slot.json`…) nằm trong `~/Library/Application Support/Orca Autoswitch/`. Mục "Máy test Linux" chỉ hiện khi `~/.ssh/config` có `Host linuxtest`.
 
 ## Khe đăng nhập chung (Orca ≥ 1.4.237, sửa 24/10/2026)
 Từ Orca 1.4.237 mỗi acc có thư mục riêng `claude-profiles/<id>/home` và phiên Claude bị gắn cố định vào thư mục lúc mở, nên chọn acc khác trong Orca chỉ áp dụng cho phiên mở sau. Để đổi acc mà phiên đang chạy (kể cả teammate) chạy tiếp, không cần thoát:
@@ -133,25 +127,28 @@ Mục "Máy test Linux" cuối popover: dòng thu gọn = slot đang chạy / t�
 ```bash
 cd menubar-app
 swift test                  # gồm test: app ghi config → pick-next-account.js đọc đúng (chưa có config.json thì dùng config.example.json)
-./build-menubar-app.sh      # build release → ~/Applications/Orca Autoswitch.app (kèm icon AppIcon.icns) và mở lên
+./build-menubar-app.sh      # build release → ~/Applications/Orca Autoswitch.app (kèm script + icon) và mở lên: app tự chép script đã sửa sang thư mục dữ liệu
 swift make-app-icon.swift   # vẽ lại AppIcon.icns (⟳ trắng trên nền xanh), chỉ cần khi đổi icon
+# phát hành: commit + push trước; build universal, ký Developer ID, notarize, staple, đăng GitHub release v<phiên bản>
+NOTARY_PROFILE=<profile notarytool trong keychain> ./make-release.sh 1.0.0
 ```
+`assemble-app.sh` (dùng chung cho 2 lệnh trên) dựng bundle: binary, `Info.plist`, icon và mọi `*.js` (trừ test) + `config.example.json` vào `Contents/Resources/scripts`.
 
 ## Lệnh
 ```bash
+cd ~/Library/Application\ Support/Orca\ Autoswitch   # script + config + trạng thái của bản cài
 # chạy tay, không đổi gì
 ELECTRON_RUN_AS_NODE=1 /Applications/Orca.app/Contents/MacOS/Orca orca-account-autoswitch.js --dry-run
 # trả login gốc cho System default (~/.claude), thôi giữ acc nào trong khe chung
 ELECTRON_RUN_AS_NODE=1 /Applications/Orca.app/Contents/MacOS/Orca orca-account-autoswitch.js --restore-system-default
-# test luật chọn acc
-node --test
 # log
 tail -f ~/Library/Logs/orca-account-autoswitch.log
 # thử chế độ ngủ (xem quyết định, không gửi)
 ELECTRON_RUN_AS_NODE=1 /Applications/Orca.app/Contents/MacOS/Orca night-watch.js --dry-run
-# cài / gỡ launch agent (chế độ ngủ: com.trung.orca-night-watch.plist, cùng cách)
-sed "s#/Users/trungnguyen#$HOME#g" com.trung.orca-account-autoswitch.plist > ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist && launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist
-launchctl bootout gui/$(id -u)/com.trung.orca-account-autoswitch && rm ~/Library/LaunchAgents/com.trung.orca-account-autoswitch.plist
+# test luật chọn acc (trong repo)
+node --test
+# launch agent do app ghi và nạp (AppInstaller.swift); xem trạng thái
+launchctl print gui/$(id -u)/com.trung.orca-account-autoswitch | grep -E 'state|last exit'
 ```
 
 ## Lưu ý

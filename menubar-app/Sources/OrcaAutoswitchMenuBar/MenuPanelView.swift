@@ -10,6 +10,7 @@ enum ProviderTab: String, CaseIterable {
 struct MenuPanelView: View {
     let store: AutoswitchStore
     let testMachine: TestMachineMonitor?
+    let setupProblems: [String]
     @State private var selectedTab: ProviderTab = .claude
     @State private var showsSettings = false
     @State private var showsHistory = false
@@ -18,6 +19,14 @@ struct MenuPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
+            ForEach(setupProblems, id: \.self) { problem in
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.1)))
+            }
             if let message = store.errorMessage {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
@@ -156,7 +165,30 @@ struct MenuPanelView: View {
             .disabled(store.config == nil)
             .help("Mỗi 10 phút, một phiên Opus đọc màn hình các phiên Claude im lặng ≥ 5 phút và nhắn chúng làm tiếp. Chỉ chọn phương án an toàn; tự tắt đầu giờ hành chính.")
             Spacer()
+            Button { uninstall() } label: { Label("Gỡ cài đặt…", systemImage: "trash") }
+                .help("Dừng tự đổi acc, trả login gốc cho System default, xoá launch agent và cấu hình")
             Button { NSApplication.shared.terminate(nil) } label: { Label("Thoát", systemImage: "power") }
         }
+    }
+
+    /// Asks first, then AppInstaller.uninstall(); on success the app leaves the login items and quits.
+    private func uninstall() {
+        NSApp.activate(ignoringOtherApps: true)
+        let confirm = NSAlert()
+        confirm.alertStyle = .warning
+        confirm.messageText = "Gỡ Orca Autoswitch?"
+        confirm.informativeText = "Dừng tự đổi acc, trả login gốc cho System default (~/.claude), xoá launch agent và cấu hình (danh sách acc, trần, giờ hành chính). Orca cần đang mở. Xong thì kéo app vào Thùng rác."
+        confirm.addButton(withTitle: "Gỡ cài đặt")
+        confirm.addButton(withTitle: "Huỷ")
+        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+        if let problem = AppInstaller().uninstall() {
+            let failed = NSAlert()
+            failed.messageText = "Chưa gỡ được"
+            failed.informativeText = problem
+            failed.runModal()
+            return
+        }
+        if store.opensAtLogin { store.setOpensAtLogin(false) }
+        NSApplication.shared.terminate(nil)
     }
 }
